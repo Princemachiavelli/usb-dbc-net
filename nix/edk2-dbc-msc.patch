@@ -1,0 +1,73 @@
+diff --git a/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassImpl.c b/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassImpl.c
+index 1535b24..d1cc452 100644
+--- a/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassImpl.c
++++ b/MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassImpl.c
+@@ -10,6 +10,16 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ #include "UsbMass.h"
+ 
+ #define USB_MASS_TRANSPORT_COUNT  3
++
++//
++// A Linux xHCI Debug Capability presenting a disk (dbc_msc). The DbC's
++// interface class is fixed by the hardware as Diagnostic, subclass 2, so the
++// device is known by its ID. Its protocol is Bulk-Only and its commands SCSI.
++//
++#define USB_DBC_CLASS           0xDC
++#define USB_DBC_SUBCLASS        0x02
++#define USB_DBC_MSC_VENDOR_ID   0x1D6B
++#define USB_DBC_MSC_PRODUCT_ID  0x0013
+ //
+ // Array of USB transport interfaces.
+ //
+@@ -710,6 +720,40 @@ ON_ERROR:
+   return Status;
+ }
+ 
++/**
++  Check whether a USB interface is an xHCI Debug Capability presenting a disk.
++
++  @param  UsbIo                  The USB I/O protocol of the interface.
++  @param  Interface              The interface's descriptor.
++
++  @retval TRUE                   The interface is DbC mass storage.
++  @retval FALSE                  It is not.
++
++**/
++STATIC
++BOOLEAN
++UsbMassIsDbcStorage (
++  IN EFI_USB_IO_PROTOCOL           *UsbIo,
++  IN EFI_USB_INTERFACE_DESCRIPTOR  *Interface
++  )
++{
++  EFI_USB_DEVICE_DESCRIPTOR  Device;
++
++  if ((Interface->InterfaceClass != USB_DBC_CLASS) ||
++      (Interface->InterfaceSubClass != USB_DBC_SUBCLASS) ||
++      (Interface->InterfaceProtocol != USB_MASS_STORE_BOT))
++  {
++    return FALSE;
++  }
++
++  if (EFI_ERROR (UsbIo->UsbGetDeviceDescriptor (UsbIo, &Device))) {
++    return FALSE;
++  }
++
++  return (BOOLEAN)((Device.IdVendor == USB_DBC_MSC_VENDOR_ID) &&
++                   (Device.IdProduct == USB_DBC_MSC_PRODUCT_ID));
++}
++
+ /**
+   Check whether the controller is a supported USB mass storage.
+ 
+@@ -758,7 +802,9 @@ USBMassDriverBindingSupported (
+ 
+   Status = EFI_UNSUPPORTED;
+ 
+-  if (Interface.InterfaceClass != USB_MASS_STORE_CLASS) {
++  if ((Interface.InterfaceClass != USB_MASS_STORE_CLASS) &&
++      !UsbMassIsDbcStorage (UsbIo, &Interface))
++  {
+     goto ON_EXIT;
+   }
+ 

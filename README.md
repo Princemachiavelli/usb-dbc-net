@@ -15,6 +15,9 @@ Debug Capability (DbC).
 - [`docs/KERNEL.md`](docs/KERNEL.md) covers the in-kernel link (`dbc_net`
   on the target, `dbcnet.ko` on the debug host): its design, how to use
   it, and throughput against the tty and PPP paths.
+- [`docs/MSC.md`](docs/MSC.md) covers `dbc_msc`, the DbC as a USB disk that
+  Linux reads and OVMF and U-Boot boot from, and the small
+  debug-host changes that needs.
 
 ## The kernel link
 
@@ -72,6 +75,7 @@ nix build -L .#checks.x86_64-linux.vm-impostor
 nix build -L .#checks.x86_64-linux.vm-dbc     # patched QEMU, stock kernel
 nix build -L .#checks.x86_64-linux.vm-dbc-notty
 nix build -L .#checks.x86_64-linux.kconfig-split  # the patch's Kconfig, in-tree
+nix build -L .#checks.x86_64-linux.vm-dbc-msc # DbC disk: Linux, OVMF, U-Boot
 ```
 
 Each VM test runs both ends in one NixOS VM: the target in a `target`
@@ -115,6 +119,34 @@ driver and no `dbc_net` parameter, and rebinding the controller brings
 - that turning the host's ZLP off breaks a 1024-byte frame;
 - reconnects;
 - `dbcnet.ko` against the impostor presenting as `dbc_net` (`1d6b:0012`).
+
+## The DbC as a bootable USB disk
+
+- **Target: `dbc_msc`** ([`nix/linux-dbc-msc.patch`](nix/linux-dbc-msc.patch),
+  on top of `dbc_net`'s). The DbC presents a file or block device as USB
+  mass storage, `1d6b:0013`, speaking Bulk-Only and SCSI.
+  - `hardware.dbc-net.msc = { enable = true; file = "..."; }` in
+    `nixosModules.target` builds it into `xhci-hcd` and picks it.
+- **Debug host:** the DbC's interface class is fixed as Diagnostic (`dc`),
+  so no storage driver binds it by class. Each needs the ID:
+  - Linux: `echo 1d6b 0013 > /sys/bus/usb/drivers/usb-storage/new_id`;
+    no code change.
+  - edk2: [`nix/edk2-dbc-msc.patch`](nix/edk2-dbc-msc.patch), to
+    `UsbMassStorageDxe`. `packages.x86_64-linux.ovmf-dbc-msc` builds OVMF
+    with it.
+  - U-Boot: [`nix/u-boot-dbc-msc.patch`](nix/u-boot-dbc-msc.patch), to
+    `usb_storage`. `packages.x86_64-linux.u-boot-dbc-msc` builds it for
+    QEMU's arm64 virt machine.
+
+`vm-dbc-msc` checks all three. Firmware runs in a nested QEMU inside the
+test VM, which takes the DbC device by `usb-host` passthrough:
+- stock Linux binds nothing to the device. `usb-storage` with `new_id`
+  reads the whole disk back unchanged, and a file it writes lands in the
+  target's image;
+- patched OVMF boots `\EFI\BOOT\BOOTX64.EFI` from the disk. `BootCurrent`
+  is its USB boot option. Stock OVMF finds no bootable device;
+- patched U-Boot lists the disk and runs its `boot.scr` through bootstd.
+  Stock U-Boot finds no storage device.
 
 ## Hardware probe
 

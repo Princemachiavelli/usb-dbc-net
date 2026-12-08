@@ -7,6 +7,10 @@
 #            impossible: dbc_net alone, and nothing that needs a tty.
 # Each builds drivers/usb/host and checks which DbC objects came out. The
 # debug host's driver, as its upstream patch adds it, is built under "both".
+#
+# With msc, linux-dbc-msc.patch goes on top, and two more configs follow:
+#   msc      dbc_msc alone, without ttyDBC: nothing of the other functions;
+#   all      all three functions, each picked by its parameter.
 {
   lib,
   stdenv,
@@ -19,16 +23,18 @@
   elfutils,
   pkg-config,
   ripgrep,
+  msc ? false,
   # The DbC series for this kernel; nix/mainline.nix passes upstream/'s.
   dbcPatches ? [
     ./linux-dbc-ring-dequeue.patch
     ./linux-dbc-stop.patch
     ./linux-dbc-net.patch
-  ],
+  ]
+  ++ lib.optional msc ./linux-dbc-msc.patch,
   hostPatch ? ../upstream/v6.18/dbcnet-host/0001-net-usb-add-dbcnet-the-debug-host-s-end-of-a-DbC-net.patch,
 }:
 stdenv.mkDerivation {
-  name = "dbc-kconfig-split";
+  name = "dbc-kconfig-split" + lib.optionalString msc "-msc";
   inherit (linux) src;
 
   patches = dbcPatches ++ [ hostPatch ];
@@ -111,6 +117,28 @@ stdenv.mkDerivation {
       exit 1
     fi
 
+  ''
+  + lib.optionalString msc ''
+    state default USB_XHCI_DBGCAP_MSC n
+    [ ! -e build-default/drivers/usb/host/xhci-dbgmsc.o ] || { echo "default: xhci-dbgmsc.o was built" >&2; exit 1; }
+
+    config msc -e USB_XHCI_DBGCAP -d USB_XHCI_DBGCAP_TTY -e USB_XHCI_DBGCAP_MSC
+    state msc USB_XHCI_DBGCAP_TTY n
+    state msc USB_XHCI_DBGCAP_NET n
+    state msc USB_XHCI_DBGCAP_MSC y
+    objs msc xhci-dbgcap.o xhci-dbgmsc.o -- xhci-dbgtty.o xhci-dbgnet.o
+    if nm -u build-msc/drivers/usb/host/xhci-dbgcap.o | rg -w 'dbc_tty_\w+|tty_\w+|xhci_dbc_net_probe'; then
+      echo "msc: the DbC core still references another function" >&2
+      exit 1
+    fi
+
+    config all -e USB_XHCI_DBGCAP -e USB_XHCI_DBGCAP_NET -e USB_XHCI_DBGCAP_MSC
+    state all USB_XHCI_DBGCAP_TTY y
+    state all USB_XHCI_DBGCAP_NET y
+    state all USB_XHCI_DBGCAP_MSC y
+    objs all xhci-dbgcap.o xhci-dbgtty.o xhci-dbgnet.o xhci-dbgmsc.o
+  ''
+  + ''
     runHook postBuild
   '';
 
