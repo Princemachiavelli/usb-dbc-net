@@ -6,7 +6,8 @@
 # which depmod prefers over the kernel's own copy.
 #
 # By default DbC's only function is dbc_net and the module has no tty code.
-# With tty = true, ttyDBC is built too and xhci_hcd.dbc_net picks one.
+# With tty = true, ttyDBC is built too and xhci_hcd.dbc_net picks one. With
+# msc = true, dbc_msc is built too, and xhci_hcd.dbc_msc picks it.
 #
 # Use with boot.kernelPackages.callPackage, so it matches the running kernel.
 {
@@ -16,18 +17,20 @@
   kernelModuleMakeFlags,
   ripgrep,
   tty ? false,
+  msc ? false,
   # The DbC series for this kernel; nix/mainline.nix passes upstream/'s.
   dbcPatches ? [
     ./linux-dbc-ring-dequeue.patch
     ./linux-dbc-stop.patch
     ./linux-dbc-net.patch
-  ],
+  ]
+  ++ lib.optional msc ./linux-dbc-msc.patch,
 }:
 let
   build = "${kernel.dev}/lib/modules/${kernel.modDirVersion}/build";
 in
 stdenv.mkDerivation {
-  pname = "xhci-hcd-dbc" + lib.optionalString tty "-tty";
+  pname = "xhci-hcd-dbc" + lib.optionalString tty "-tty" + lib.optionalString msc "-msc";
   inherit (kernel) version src;
 
   # Only the xHCI sources; the tree the module builds against is kernel.dev.
@@ -60,6 +63,10 @@ stdenv.mkDerivation {
     ${lib.optionalString tty ''
       ccflags-y += -DCONFIG_USB_XHCI_DBGCAP_TTY
       xhci-hcd-y += xhci-dbgtty.o
+    ''}
+    ${lib.optionalString msc ''
+      ccflags-y += -DCONFIG_USB_XHCI_DBGCAP_MSC
+      xhci-hcd-y += xhci-dbgmsc.o
     ''}
     xhci-hcd-$(CONFIG_DEBUG_FS) += xhci-debugfs.o
     xhci-hcd-$(CONFIG_USB_XHCI_SIDEBAND) += xhci-sideband.o
@@ -96,7 +103,8 @@ stdenv.mkDerivation {
   meta = {
     description =
       "xhci-hcd with the xHCI Debug Capability, its ring fix, and dbc_net"
-      + lib.optionalString tty " beside ttyDBC";
+      + lib.optionalString tty " beside ttyDBC"
+      + lib.optionalString msc ", and dbc_msc";
     license = lib.licenses.gpl2Only;
     platforms = lib.platforms.linux;
   };

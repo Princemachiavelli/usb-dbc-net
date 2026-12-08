@@ -1,0 +1,72 @@
+diff --git a/common/usb_storage.c b/common/usb_storage.c
+index ac331f1..a85745d 100644
+--- a/common/usb_storage.c
++++ b/common/usb_storage.c
+@@ -1308,6 +1308,25 @@ retry_it:
+ }
+ 
+ /* Probe to see if a new device is actually a Storage device */
++/*
++ * A Linux xHCI Debug Capability presenting a disk (dbc_msc). The DbC's
++ * interface class is fixed by the hardware as Diagnostic, subclass 2, so the
++ * device is known by its ID. Its protocol is Bulk-Only and its commands SCSI.
++ */
++#define USB_DBC_CLASS		0xdc
++#define USB_DBC_SUBCLASS	0x02
++#define USB_DBC_MSC_VENDOR	0x1d6b
++#define USB_DBC_MSC_PRODUCT	0x0013
++
++static bool usb_stor_is_dbc(struct usb_device *dev, struct usb_interface *iface)
++{
++	return dev->descriptor.idVendor == USB_DBC_MSC_VENDOR &&
++	       dev->descriptor.idProduct == USB_DBC_MSC_PRODUCT &&
++	       iface->desc.bInterfaceClass == USB_DBC_CLASS &&
++	       iface->desc.bInterfaceSubClass == USB_DBC_SUBCLASS &&
++	       iface->desc.bInterfaceProtocol == US_PR_BULK;
++}
++
+ int usb_storage_probe(struct usb_device *dev, unsigned int ifnum,
+ 		      struct us_data *ss)
+ {
+@@ -1315,14 +1334,16 @@ int usb_storage_probe(struct usb_device *dev, unsigned int ifnum,
+ 	int i;
+ 	struct usb_endpoint_descriptor *ep_desc;
+ 	unsigned int flags = 0;
++	bool dbc;
+ 
+ 	/* let's examine the device now */
+ 	iface = &dev->config.if_desc[ifnum];
++	dbc = usb_stor_is_dbc(dev, iface);
+ 
+-	if (dev->descriptor.bDeviceClass != 0 ||
++	if (!dbc && (dev->descriptor.bDeviceClass != 0 ||
+ 			iface->desc.bInterfaceClass != USB_CLASS_MASS_STORAGE ||
+ 			iface->desc.bInterfaceSubClass < US_SC_MIN ||
+-			iface->desc.bInterfaceSubClass > US_SC_MAX) {
++			iface->desc.bInterfaceSubClass > US_SC_MAX)) {
+ 		debug("Not mass storage\n");
+ 		/* if it's not a mass storage, we go no further */
+ 		return 0;
+@@ -1338,7 +1359,7 @@ int usb_storage_probe(struct usb_device *dev, unsigned int ifnum,
+ 	ss->ifnum = ifnum;
+ 	ss->pusb_dev = dev;
+ 	ss->attention_done = 0;
+-	ss->subclass = iface->desc.bInterfaceSubClass;
++	ss->subclass = dbc ? US_SC_SCSI : iface->desc.bInterfaceSubClass;
+ 	ss->protocol = iface->desc.bInterfaceProtocol;
+ 
+ 	/* set the handler pointers based on the protocol */
+@@ -1560,6 +1581,13 @@ static const struct usb_device_id mass_storage_id_table[] = {
+ 		.match_flags = USB_DEVICE_ID_MATCH_INT_CLASS,
+ 		.bInterfaceClass = USB_CLASS_MASS_STORAGE
+ 	},
++	{
++		.match_flags = USB_DEVICE_ID_MATCH_DEVICE |
++			       USB_DEVICE_ID_MATCH_INT_CLASS,
++		.idVendor = USB_DBC_MSC_VENDOR,
++		.idProduct = USB_DBC_MSC_PRODUCT,
++		.bInterfaceClass = USB_DBC_CLASS
++	},
+ 	{ }		/* Terminating entry */
+ };
+ 
